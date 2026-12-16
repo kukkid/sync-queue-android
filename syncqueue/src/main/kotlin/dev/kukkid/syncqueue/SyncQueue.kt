@@ -1,16 +1,20 @@
 package dev.kukkid.syncqueue
 
+import dev.kukkid.syncqueue.backoff.BackoffPolicy
+import dev.kukkid.syncqueue.backoff.ExponentialBackoffPolicy
+
 /**
  * Durable, offline-first queue backed by Room.
  *
  * Call [enqueue] while offline; [flush] replays due operations in FIFO order, marking each
- * one completed or rescheduling it with exponential backoff until [SyncQueueConfig.maxAttempts]
+ * one completed or rescheduling it with [backoffPolicy] until [SyncQueueConfig.maxAttempts]
  * is reached.
  */
 class SyncQueue(
     private val dao: PendingOperationDao,
     private val config: SyncQueueConfig,
     private val dispatch: suspend (PendingOperation) -> Unit,
+    private val backoffPolicy: BackoffPolicy = ExponentialBackoffPolicy(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /**
@@ -58,7 +62,7 @@ class SyncQueue(
             if (attempts >= config.maxAttempts) {
                 dao.markFailed(operation.id, attempts)
             } else {
-                val nextAttemptAt = now + config.retryDelayMillis(attempts)
+                val nextAttemptAt = now + backoffPolicy.delayMillis(attempts)
                 dao.reschedule(operation.id, attempts, nextAttemptAt)
             }
         }
